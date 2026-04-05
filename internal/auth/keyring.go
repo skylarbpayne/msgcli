@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 
 	"github.com/99designs/keyring"
 )
@@ -27,23 +28,40 @@ type AccountInfo struct {
 }
 
 func openKeyring() (keyring.Keyring, error) {
-	return keyring.Open(keyring.Config{
+	config := keyring.Config{
 		ServiceName: serviceName,
-		// Use default backends for each platform:
-		// macOS: Keychain
-		// Linux: Secret Service or file-based fallback
-		// Windows: Credential Manager
-		AllowedBackends: []keyring.BackendType{
-			keyring.KeychainBackend,
-			keyring.SecretServiceBackend,
-			keyring.WinCredBackend,
-			keyring.FileBackend,
-		},
-		FileDir:                      "~/.msgcli/keyring",
-		FilePasswordFunc:             fileKeyringPassword,
+		FileDir:                      filepath.Join(mustUserHomeDir(), ".msgcli", "keyring"),
 		KeychainTrustApplication:     true,
 		KeychainAccessibleWhenUnlocked: true,
-	})
+	}
+
+	// If an explicit file-keyring password is provided, force the file backend.
+	// This keeps headless and agent-driven environments off desktop secret stores.
+	if getEnvPassword() != "" {
+		config.AllowedBackends = []keyring.BackendType{
+			keyring.FileBackend,
+		}
+		config.FilePasswordFunc = fileKeyringPassword
+		return keyring.Open(config)
+	}
+
+	// Default desktop behavior for interactive environments.
+	config.AllowedBackends = []keyring.BackendType{
+		keyring.KeychainBackend,
+		keyring.SecretServiceBackend,
+		keyring.WinCredBackend,
+		keyring.FileBackend,
+	}
+	config.FilePasswordFunc = fileKeyringPassword
+	return keyring.Open(config)
+}
+
+func mustUserHomeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "."
+	}
+	return home
 }
 
 func fileKeyringPassword(prompt string) (string, error) {
